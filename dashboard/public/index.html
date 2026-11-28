@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log Anomaly Clustering for Debugging</title>
+  <meta name="description" content="Unsupervised anomaly detection and incident clustering on HDFS system logs: results dashboard and live in-browser demo.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="#overview"><span class="brand-mark">LA</span> Log Anomaly Clustering</a>
+      <nav>
+        <a href="#overview">Overview</a>
+        <a href="#pipeline">Pipeline</a>
+        <a href="#results">Results</a>
+        <a href="#clusters">Incidents</a>
+        <a href="#demo" class="nav-cta">Live demo</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- ============================================================ OVERVIEW -->
+    <section id="overview" class="hero">
+      <div class="wrap">
+        <p class="eyebrow">UCS501 · Machine Learning Project · Thapar Institute of Engineering &amp; Technology</p>
+        <h1>Log Anomaly Clustering for Debugging</h1>
+        <p class="lede">Raw HDFS system logs in, and for every block: <strong>normal or anomaly</strong>, the log line that looked wrong,
+          and the <strong>incident type</strong> it belongs to.</p>
+        <p class="byline">Twisha Jain (1024031069) · Humza Ali Choudhri (1024031070) · Under the guidance of Dr. Shekhar Malik</p>
+        <div class="kpis">
+          <div class="kpi"><span class="kpi-v">11.2M</span><span class="kpi-l">raw log lines</span></div>
+          <div class="kpi"><span class="kpi-v">575,061</span><span class="kpi-l">blocks (samples)</span></div>
+          <div class="kpi"><span class="kpi-v">2.93%</span><span class="kpi-l">labelled anomalous</span></div>
+          <div class="kpi"><span class="kpi-v">46</span><span class="kpi-l">Drain event templates</span></div>
+          <div class="kpi accent"><span class="kpi-v">0.848</span><span class="kpi-l">LSTM test F1, random split</span></div>
+          <div class="kpi accent"><span class="kpi-v">0.821</span><span class="kpi-l">LSTM test F1, chronological split</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ PIPELINE -->
+    <section id="pipeline">
+      <div class="wrap">
+        <h2>Pipeline</h2>
+        <p class="section-lede">Each block's lines form one sample. Variable fields are masked, Drain turns lines into events, and two
+          detectors read the block in different ways.</p>
+        <ol class="flow">
+          <li><span class="step">1</span><h3>Parse</h3><p>Mask block IDs, IPs and numbers; Drain maps every line to one of 46 templates (purity 1.000 on Loghub's reference sample).</p></li>
+          <li><span class="step">2</span><h3>Represent</h3><p>Group by block: an event-count vector and the ordered event sequence.</p></li>
+          <li><span class="step">3</span><h3>Detect</h3><p><b>Isolation Forest</b> on counts (no labels). <b>DeepLog-style LSTM</b> predicts the next event; a block is flagged if an event falls outside its top-9 guesses.</p></li>
+          <li><span class="step">4</span><h3>Cluster</h3><p>KMeans groups flagged blocks into incident types, fitted on the past and judged on the future.</p></li>
+          <li><span class="step">5</span><h3>Explain</h3><p>Verdict, first surprising event, incident type, or <b>NEW PATTERN</b> for a line matching no template.</p></li>
+        </ol>
+        <div class="callout">
+          <b>Honest evaluation.</b> Random <em>and</em> chronological splits (train on the earliest 70% of blocks, test on the latest 30%),
+          every experiment repeated 5 times, every threshold and setting tuned on validation data only, test data used once.
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ RESULTS -->
+    <section id="results" class="alt">
+      <div class="wrap">
+        <h2>Results</h2>
+        <p class="section-lede">Test F1 on the anomalous class, mean ± standard deviation over 5 runs per split (50 runs in total).</p>
+        <div class="grid-2">
+          <div class="card"><h3>F1 by model and split</h3><div class="chart-box"><canvas id="chartF1"></canvas></div></div>
+          <div class="card"><h3>Chronological split, run by run</h3><div class="chart-box"><canvas id="chartRuns"></canvas></div>
+            <p class="note">The LSTM is stable across runs; the tuned Isolation Forest swings when different settings win on validation.</p></div>
+        </div>
+        <div class="card">
+          <h3>Full comparison</h3>
+          <div class="table-scroll"><table id="resultsTable" class="data"></table></div>
+        </div>
+        <div class="grid-3">
+          <div class="finding"><span class="finding-v" id="winsRandom">5 / 5</span><p>random runs where the LSTM beats the <b>tuned</b> Isolation Forest</p></div>
+          <div class="finding"><span class="finding-v" id="winsChrono">4 / 5</span><p>chronological runs where the LSTM beats the tuned Isolation Forest</p></div>
+          <div class="finding warn"><span class="finding-v">−0.2 F1</span><p>when the LSTM trains on all blocks without labels: it is <b>semi-supervised</b></p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ CLUSTERS -->
+    <section id="clusters">
+      <div class="wrap">
+        <h2>From alerts to incident types</h2>
+        <p class="section-lede">Blocks flagged by the final Isolation Forest, clustered on distinct count vectors. The number of clusters
+          (k = 2) was chosen on a validation period; purity is reported on future blocks the clusters never saw.</p>
+        <div class="grid-2">
+          <div class="cluster-card good">
+            <span class="tag">Cluster 1 · real incidents</span>
+            <h3>Write exceptions</h3>
+            <p class="mono-s">writeBlock &lt;BLK&gt; received exception java.io.IOException: Could not read from stream</p>
+            <div class="purity"><div><span class="pv">100%</span><span class="pl">past · 4,766 blocks</span></div>
+              <div><span class="pv">100%</span><span class="pl">future · 1,669 blocks</span></div></div>
+            <p>Every alert in this cluster was a real anomaly, including on unseen future data.</p>
+          </div>
+          <div class="cluster-card mixed">
+            <span class="tag">Cluster 0 · mixed</span>
+            <h3>Completed writes and deletes</h3>
+            <p class="mono-s">BLOCK* NameSystem.addStoredBlock … / Deleting block &lt;BLK&gt; file &lt;*&gt;</p>
+            <div class="purity"><div><span class="pv">69.1%</span><span class="pl">past · 4,202 blocks</span></div>
+              <div><span class="pv">56.5%</span><span class="pl">future · 1,130 blocks</span></div></div>
+            <p>Real anomalies mixed with false alarms; the false-alarm share grows as the anomaly rate falls over time.</p>
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="finding"><span class="finding-v">5,000 / 5,000</span><p>real blocks parsed at inference exactly as in training</p></div>
+          <div class="finding"><span class="finding-v">128 / 128</span><p>alerts on 300 unseen test blocks were real anomalies</p></div>
+          <div class="finding"><span class="finding-v">0.13% vs 0.29%</span><p>LSTM false-alarm rate on blocks it trained on vs never saw: no sign of overfitting</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ DEMO -->
+    <section id="demo" class="alt">
+      <div class="wrap">
+        <h2>Live demo</h2>
+        <p class="section-lede">Paste raw HDFS log lines, one per line in time order. The trained models run <b>entirely in your browser</b>:
+          the same Isolation Forest, LSTM and clusters as the notebook, exported from Python and checked to give identical outputs.</p>
+        <div class="demo">
+          <div class="demo-input card">
+            <div class="examples-head"><span>Try an example</span><span class="hint">hand-written illustrations, not dataset blocks</span></div>
+            <div id="examples" class="chips"></div>
+            <textarea id="logInput" spellcheck="false" placeholder="081109 203518 143 INFO dfs.DataNode$DataXceiver: Receiving block blk_... src: /10.250.19.102:54106 dest: /10.250.19.102:50010"></textarea>
+            <div class="demo-actions">
+              <button id="analyze" class="btn" disabled>Loading models…</button>
+              <button id="clear" class="btn ghost">Clear</button>
+              <span id="status" class="status"></span>
+            </div>
+          </div>
+          <div id="output" class="demo-output">
+            <div class="empty">Choose an example or paste log lines, then press <b>Analyze</b>.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ LIMITATIONS -->
+    <section id="limits">
+      <div class="wrap">
+        <h2>Limitations</h2>
+        <ul class="limits">
+          <li><b>One dataset.</b> 99.9% of chronological test blocks have an exact twin in training, so results show generalisation to new blocks of the same system, not to new failure types or other systems.</li>
+          <li><b>Labels still needed.</b> The best LSTM uses normal-block labels for training, and every detector uses a labelled validation split for its settings.</li>
+          <li><b>Coarse incident types.</b> Only two clusters held up out of sample; the NEW PATTERN path is demonstrated, not evaluated.</li>
+          <li><b>Future work.</b> BGL as a second dataset, Transformer template embeddings, a FastAPI service with an incident database, real-time alerts.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">Log Anomaly Clustering for Debugging · Twisha Jain &amp; Humza Ali Choudhri · Department of Computer Science and Engineering, TIET Patiala · November 2026</div>
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
